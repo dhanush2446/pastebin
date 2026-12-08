@@ -9,21 +9,27 @@ export interface PasteSyncEvent {
 const SYNC_CHANNEL_NAME = "pastebin-lite-sync";
 
 /**
- * Shared countdown formatter so the main page and paste viewer render
- * identical remaining-time labels down to the second.
+ * Formats remaining milliseconds as a pure integer second count (e.g. "59s", "120s").
  */
-export function formatCountdown(ms: number): string {
+export function formatIntegerSeconds(ms: number): string {
   if (ms <= 0) return "0s";
-  const totalSec = Math.ceil(ms / 1000);
-  if (totalSec < 60) return `${totalSec}s`;
-  const mins = Math.floor(totalSec / 60);
-  const secs = totalSec % 60;
-  if (mins < 60) return `${mins}m ${secs}s`;
-  const hrs = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hrs < 24) return `${hrs}h ${remMins}m`;
-  const days = Math.floor(hrs / 24);
-  return `${days}d ${hrs % 24}h`;
+  return `${Math.ceil(ms / 1000)}s`;
+}
+
+/**
+ * Aligns the client deadline directly to server expiresAtMs when clocks are close
+ * (preventing hydration drift between tabs), while preserving synthetic offsets
+ * when TEST_MODE=1 uses historical or future x-test-now-ms timestamps.
+ */
+export function resolveClientDeadlineMs(
+  expiresAtMs: number,
+  serverNowMs: number
+): number {
+  const localNow = Date.now();
+  if (Math.abs(localNow - serverNowMs) < 5000) {
+    return expiresAtMs;
+  }
+  return localNow + (expiresAtMs - serverNowMs);
 }
 
 export function formatBytes(bytes: number): string {

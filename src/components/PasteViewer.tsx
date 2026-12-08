@@ -5,8 +5,9 @@ import { useEffect, useMemo, useState } from "react";
 import {
   broadcastPasteEvent,
   formatBytes,
-  formatCountdown,
+  formatIntegerSeconds,
   getTtlBarClass,
+  resolveClientDeadlineMs,
   startBackgroundSafeTimer,
   subscribePasteEvents,
 } from "@/lib/clientTimer";
@@ -85,7 +86,7 @@ export function PasteViewer({
       ttlSeconds !== null && ttlSeconds > 0
         ? ttlSeconds * 1000
         : initialRemainingMs;
-    const clientDeadlineMs = Date.now() + initialRemainingMs;
+    const clientDeadlineMs = resolveClientDeadlineMs(expiresAtMs, serverNowMs);
     let cancelled = false;
 
     const triggerExpiry = () => {
@@ -102,7 +103,7 @@ export function PasteViewer({
         triggerExpiry();
         return;
       }
-      setRelativeCountdown(`${formatCountdown(left)} left`);
+      setRelativeCountdown(formatIntegerSeconds(left));
       if (totalTtlMs > 0) {
         setTtlPercent(Math.max(0, Math.min(100, (left / totalTtlMs) * 100)));
       }
@@ -276,6 +277,26 @@ export function PasteViewer({
           )}
         </span>
 
+        {relativeCountdown && (
+          <span className="status-badge timer-badge">
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="12 6 12 12 16 14" />
+            </svg>
+            Deletes in {relativeCountdown}
+          </span>
+        )}
+
         <span className="status-badge">
           <svg
             width="13"
@@ -291,9 +312,7 @@ export function PasteViewer({
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
           </svg>
-          {expiresIso
-            ? `Expires ${expiresIso}${relativeCountdown ? ` (${relativeCountdown})` : ""}`
-            : "Never expires"}
+          {expiresIso ? `Expires ${expiresIso}` : "Never expires"}
         </span>
 
         <span className="status-badge">

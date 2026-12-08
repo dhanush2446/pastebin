@@ -1474,6 +1474,14 @@ textarea {
   color: var(--c-mint);
 }
 
+.timer-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--c-mint);
+  background: rgba(39, 70, 144, 0.32);
+  border-color: rgba(109, 157, 197, 0.5);
+}
+
 .view-pips {
   display: inline-flex;
   align-items: center;

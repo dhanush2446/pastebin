@@ -10,8 +10,9 @@ import {
 } from "react";
 import {
   formatBytes,
-  formatCountdown,
+  formatIntegerSeconds,
   getTtlBarClass,
+  resolveClientDeadlineMs,
   startBackgroundSafeTimer,
   subscribePasteEvents,
 } from "@/lib/clientTimer";
@@ -125,7 +126,7 @@ export function CreatePasteForm() {
           trigger();
           return;
         }
-        setResultCountdown(formatCountdown(left));
+        setResultCountdown(formatIntegerSeconds(left));
         if (totalMs && totalMs > 0) {
           setResultProgressPct(
             Math.max(0, Math.min(100, (left / totalMs) * 100))
@@ -160,7 +161,10 @@ export function CreatePasteForm() {
         typeof ev.expiresAtMs === "number" &&
         typeof ev.serverNowMs === "number"
       ) {
-        const syncedDeadline = Date.now() + (ev.expiresAtMs - ev.serverNowMs);
+        const syncedDeadline = resolveClientDeadlineMs(
+          ev.expiresAtMs,
+          ev.serverNowMs
+        );
         setResult((prev) => {
           if (!prev || prev.id !== result.id) return prev;
           if (
@@ -219,7 +223,10 @@ export function CreatePasteForm() {
                 ? data.server_now_ms
                 : Date.now();
             if (Number.isFinite(parsedExpiry)) {
-              const syncedDeadline = Date.now() + (parsedExpiry - srvNow);
+              const syncedDeadline = resolveClientDeadlineMs(
+                parsedExpiry,
+                srvNow
+              );
               setResult((prev) => {
                 if (!prev || prev.id !== result.id) return prev;
                 if (
@@ -398,7 +405,7 @@ export function CreatePasteForm() {
                   ? statusData.server_now_ms
                   : Date.now();
               if (Number.isFinite(parsedExp)) {
-                clientDeadlineMs = Date.now() + (parsedExp - srvNow);
+                clientDeadlineMs = resolveClientDeadlineMs(parsedExp, srvNow);
               }
             }
           }
@@ -413,7 +420,7 @@ export function CreatePasteForm() {
       setResultExpiredReason(null);
       setResultCountdown(
         clientDeadlineMs !== null
-          ? formatCountdown(Math.max(0, clientDeadlineMs - Date.now()))
+          ? formatIntegerSeconds(Math.max(0, clientDeadlineMs - Date.now()))
           : null
       );
       setResultProgressPct(
@@ -767,7 +774,7 @@ export function CreatePasteForm() {
                       </span>
                     )}
                   {resultCountdown && (
-                    <span className="status-badge">
+                    <span className="status-badge timer-badge">
                       Deletes in {resultCountdown}
                     </span>
                   )}
