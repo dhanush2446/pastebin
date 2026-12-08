@@ -9,6 +9,27 @@ export type ValidationResult =
   | { ok: true; data: ValidatedPasteInput }
   | { ok: false; error: string };
 
+function parsePositiveIntField(
+  record: Record<string, unknown>,
+  field: string
+): { ok: true; value: number | null } | { ok: false; error: string } {
+  if (!(field in record) || record[field] === undefined) {
+    return { ok: true, value: null };
+  }
+  const value = record[field];
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1
+  ) {
+    return {
+      ok: false,
+      error: `Field '${field}' must be an integer greater than or equal to 1.`,
+    };
+  }
+  return { ok: true, value };
+}
+
 /**
  * Validates the JSON payload for POST /api/pastes.
  */
@@ -26,35 +47,11 @@ export function validateCreatePasteBody(body: unknown): ValidationResult {
     };
   }
 
-  let ttlSeconds: number | null = null;
-  if ("ttl_seconds" in record && record.ttl_seconds !== undefined) {
-    if (
-      typeof record.ttl_seconds !== "number" ||
-      !Number.isSafeInteger(record.ttl_seconds) ||
-      record.ttl_seconds < 1
-    ) {
-      return {
-        ok: false,
-        error: "Field 'ttl_seconds' must be an integer greater than or equal to 1.",
-      };
-    }
-    ttlSeconds = record.ttl_seconds;
-  }
+  const ttl = parsePositiveIntField(record, "ttl_seconds");
+  if (!ttl.ok) return ttl;
 
-  let maxViews: number | null = null;
-  if ("max_views" in record && record.max_views !== undefined) {
-    if (
-      typeof record.max_views !== "number" ||
-      !Number.isSafeInteger(record.max_views) ||
-      record.max_views < 1
-    ) {
-      return {
-        ok: false,
-        error: "Field 'max_views' must be an integer greater than or equal to 1.",
-      };
-    }
-    maxViews = record.max_views;
-  }
+  const maxViews = parsePositiveIntField(record, "max_views");
+  if (!maxViews.ok) return maxViews;
 
   let startTimerOnOpen = false;
   if (
@@ -74,8 +71,8 @@ export function validateCreatePasteBody(body: unknown): ValidationResult {
     ok: true,
     data: {
       content: record.content,
-      ttlSeconds,
-      maxViews,
+      ttlSeconds: ttl.value,
+      maxViews: maxViews.value,
       startTimerOnOpen,
     },
   };

@@ -9,7 +9,9 @@ import {
   useState,
 } from "react";
 import {
+  formatBytes,
   formatCountdown,
+  getTtlBarClass,
   startBackgroundSafeTimer,
   subscribePasteEvents,
 } from "@/lib/clientTimer";
@@ -67,12 +69,6 @@ function parseOptionalPositiveInt(
     return { ok: false, error: `${fieldLabel} must be an integer >= 1.` };
   }
   return { ok: true, value: num };
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function formatDurationShort(seconds: number): string {
@@ -552,13 +548,11 @@ export function CreatePasteForm() {
                 </span>
               ))}
             </div>
-            <label htmlFor="paste-content" className="sr-only" hidden>
-              Paste Content
-            </label>
             <textarea
               ref={textareaRef}
               id="paste-content"
               name="content"
+              aria-label="Paste Content"
               className="editor-textarea"
               placeholder="Paste arbitrary text, code, logs, or secrets here..."
               value={content}
@@ -835,13 +829,7 @@ export function CreatePasteForm() {
                   aria-hidden="true"
                 >
                   <div
-                    className={`ttl-progress-fill ${
-                      resultProgressPct <= 15
-                        ? "ttl-critical"
-                        : resultProgressPct <= 35
-                          ? "ttl-warn"
-                          : "ttl-safe"
-                    }`}
+                    className={`ttl-progress-fill ${getTtlBarClass(resultProgressPct)}`}
                     style={{ width: `${resultProgressPct}%` }}
                   />
                 </div>

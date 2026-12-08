@@ -26,6 +26,18 @@ export function formatCountdown(ms: number): string {
   return `${days}d ${hrs % 24}h`;
 }
 
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function getTtlBarClass(percent: number): string {
+  if (percent <= 15) return "ttl-critical";
+  if (percent <= 35) return "ttl-warn";
+  return "ttl-safe";
+}
+
 /**
  * Broadcasts paste state transitions across same-browser tabs immediately.
  */

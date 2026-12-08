@@ -7,12 +7,6 @@
   --c-void: #000500;
 
   /* Derived Semantic Tokens */
-  --bg: var(--c-void);
-  --surface: rgba(10, 18, 34, 0.62);
-  --surface-soft: rgba(16, 26, 48, 0.56);
-  --surface-well: rgba(0, 5, 0, 0.68);
-  --border: rgba(241, 255, 231, 0.12);
-  --border-strong: rgba(109, 157, 197, 0.34);
   --text: var(--c-mint);
   --text-secondary: rgba(241, 255, 231, 0.78);
   --text-muted: rgba(241, 255, 231, 0.52);

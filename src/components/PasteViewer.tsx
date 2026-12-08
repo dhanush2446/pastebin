@@ -4,7 +4,9 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   broadcastPasteEvent,
+  formatBytes,
   formatCountdown,
+  getTtlBarClass,
   startBackgroundSafeTimer,
   subscribePasteEvents,
 } from "@/lib/clientTimer";
@@ -17,12 +19,6 @@ interface PasteViewerProps {
   expiresAtMs: number | null;
   ttlSeconds: number | null;
   serverNowMs: number;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 export function PasteViewer({
@@ -309,13 +305,7 @@ export function PasteViewer({
       {ttlPercent !== null && (
         <div className="ttl-progress-track" aria-hidden="true">
           <div
-            className={`ttl-progress-fill ${
-              ttlPercent <= 15
-                ? "ttl-critical"
-                : ttlPercent <= 35
-                  ? "ttl-warn"
-                  : "ttl-safe"
-            }`}
+            className={`ttl-progress-fill ${getTtlBarClass(ttlPercent)}`}
             style={{ width: `${ttlPercent}%` }}
           />
         </div>

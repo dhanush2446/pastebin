@@ -51,8 +51,23 @@ interface PasteStore {
   checkStatus(id: string, nowMs: number): Promise<PasteStatus>;
 }
 
+interface RedisDriver {
+  ping(): Promise<string>;
+  hset(key: string, fields: Record<string, string>): Promise<unknown>;
+  pexpire(key: string, ttlMs: number): Promise<unknown>;
+  evalScript(script: string, key: string, args: string[]): Promise<unknown>;
+}
+
 const VALID_ID_REGEX = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_TIMEOUT_MS = 2_147_483_647;
+
+const UNAVAILABLE_STATUS: PasteStatus = {
+  available: false,
+  remainingViews: null,
+  expiresAtMs: null,
+  timerStarted: false,
+  ttlSeconds: null,
+};
 
 const CONSUME_PASTE_LUA = `
 local key = KEYS[1]
@@ -166,18 +181,20 @@ function pasteKey(id: string): string {
   return `paste:${id}`;
 }
 
+function deleteOnExpiredFlag(): string {
+  return process.env.TEST_MODE !== "1" ? "1" : "0";
+}
+
 function parseLuaResult(result: unknown): ConsumedPaste | null {
   if (!Array.isArray(result) || result.length < 3) {
     return null;
   }
-
-  const content = String(result[0]);
   const expiresRaw = result[1] == null ? "" : String(result[1]);
   const remainingRaw = result[2] == null ? "" : String(result[2]);
   const ttlRaw = result[3] == null ? "" : String(result[3]);
 
   return {
-    content,
+    content: String(result[0]),
     expiresAtMs: expiresRaw !== "" ? Number(expiresRaw) : null,
     remainingViews: remainingRaw !== "" ? Number(remainingRaw) : null,
     ttlSeconds: ttlRaw !== "" ? Number(ttlRaw) : null,
@@ -186,15 +203,8 @@ function parseLuaResult(result: unknown): ConsumedPaste | null {
 
 function parseStatusLuaResult(result: unknown): PasteStatus {
   if (!Array.isArray(result) || result.length < 4) {
-    return {
-      available: false,
-      remainingViews: null,
-      expiresAtMs: null,
-      timerStarted: false,
-      ttlSeconds: null,
-    };
+    return UNAVAILABLE_STATUS;
   }
-
   const expiresRaw = result[0] == null ? "" : String(result[0]);
   const remainingRaw = result[1] == null ? "" : String(result[1]);
   const timerStartedRaw = result[2] == null ? "0" : String(result[2]);
@@ -209,8 +219,60 @@ function parseStatusLuaResult(result: unknown): PasteStatus {
   };
 }
 
-function deleteOnExpiredFlag(): string {
-  return process.env.TEST_MODE !== "1" ? "1" : "0";
+function createRedisStore(driver: RedisDriver): PasteStore {
+  return {
+    async ping() {
+      const pong = await driver.ping();
+      if (pong !== "PONG") {
+        throw new Error("Unexpected Redis ping response");
+      }
+    },
+
+    async create({ content, ttlSeconds, maxViews, startTimerOnOpen, nowMs }) {
+      const id = generateId();
+      const expiresAtMs =
+        ttlSeconds !== null && !startTimerOnOpen
+          ? nowMs + ttlSeconds * 1000
+          : null;
+      const key = pasteKey(id);
+
+      await driver.hset(key, {
+        content,
+        created_at_ms: String(nowMs),
+        ttl_seconds: ttlSeconds !== null ? String(ttlSeconds) : "",
+        start_timer_on_open: startTimerOnOpen ? "1" : "0",
+        expires_at_ms: expiresAtMs !== null ? String(expiresAtMs) : "",
+        max_views: maxViews !== null ? String(maxViews) : "",
+        views: "0",
+      });
+
+      if (process.env.TEST_MODE !== "1" && expiresAtMs !== null) {
+        await driver.pexpire(key, Math.max(1000, expiresAtMs - Date.now()));
+      }
+
+      return { id, expiresAtMs };
+    },
+
+    async consumeView(id, nowMs) {
+      if (!VALID_ID_REGEX.test(id)) return null;
+      const result = await driver.evalScript(
+        CONSUME_PASTE_LUA,
+        pasteKey(id),
+        [String(nowMs), deleteOnExpiredFlag()]
+      );
+      return parseLuaResult(result);
+    },
+
+    async checkStatus(id, nowMs) {
+      if (!VALID_ID_REGEX.test(id)) return UNAVAILABLE_STATUS;
+      const result = await driver.evalScript(
+        CHECK_STATUS_LUA,
+        pasteKey(id),
+        [String(nowMs), deleteOnExpiredFlag()]
+      );
+      return parseStatusLuaResult(result);
+    },
+  };
 }
 
 let cachedUpstash: { url: string; token: string; client: UpstashRedisType } | null =
@@ -225,86 +287,27 @@ async function getUpstashClient(
     cachedUpstash = {
       url,
       token,
-      client: new Redis({
-        url,
-        token,
-        automaticDeserialization: false,
-      }),
+      client: new Redis({ url, token, automaticDeserialization: false }),
     };
   }
   return cachedUpstash.client;
 }
 
 function createUpstashStore(url: string, token: string): PasteStore {
-  return {
+  return createRedisStore({
     async ping() {
-      const client = await getUpstashClient(url, token);
-      const pong = await client.ping();
-      if (pong !== "PONG") {
-        throw new Error("Unexpected Redis ping response");
-      }
+      return (await getUpstashClient(url, token)).ping();
     },
-
-    async create({ content, ttlSeconds, maxViews, startTimerOnOpen, nowMs }) {
-      const client = await getUpstashClient(url, token);
-      const id = generateId();
-      const expiresAtMs =
-        ttlSeconds !== null && !startTimerOnOpen
-          ? nowMs + ttlSeconds * 1000
-          : null;
-      const key = pasteKey(id);
-
-      await client.hset(key, {
-        content,
-        created_at_ms: String(nowMs),
-        ttl_seconds: ttlSeconds !== null ? String(ttlSeconds) : "",
-        start_timer_on_open: startTimerOnOpen ? "1" : "0",
-        expires_at_ms: expiresAtMs !== null ? String(expiresAtMs) : "",
-        max_views: maxViews !== null ? String(maxViews) : "",
-        views: "0",
-      });
-
-      // Only attach native Redis TTL outside TEST_MODE when the timer starts immediately.
-      if (process.env.TEST_MODE !== "1" && expiresAtMs !== null) {
-        const ttlMs = Math.max(1000, expiresAtMs - Date.now());
-        await client.pexpire(key, ttlMs);
-      }
-
-      return { id, expiresAtMs };
+    async hset(key, fields) {
+      return (await getUpstashClient(url, token)).hset(key, fields);
     },
-
-    async consumeView(id, nowMs) {
-      if (!VALID_ID_REGEX.test(id)) {
-        return null;
-      }
-      const client = await getUpstashClient(url, token);
-      const result = await client.eval(
-        CONSUME_PASTE_LUA,
-        [pasteKey(id)],
-        [String(nowMs), deleteOnExpiredFlag()]
-      );
-      return parseLuaResult(result);
+    async pexpire(key, ttlMs) {
+      return (await getUpstashClient(url, token)).pexpire(key, ttlMs);
     },
-
-    async checkStatus(id, nowMs) {
-      if (!VALID_ID_REGEX.test(id)) {
-        return {
-          available: false,
-          remainingViews: null,
-          expiresAtMs: null,
-          timerStarted: false,
-          ttlSeconds: null,
-        };
-      }
-      const client = await getUpstashClient(url, token);
-      const result = await client.eval(
-        CHECK_STATUS_LUA,
-        [pasteKey(id)],
-        [String(nowMs), deleteOnExpiredFlag()]
-      );
-      return parseStatusLuaResult(result);
+    async evalScript(script, key, args) {
+      return (await getUpstashClient(url, token)).eval(script, [key], args);
     },
-  };
+  });
 }
 
 let cachedIoRedis: { url: string; client: IORedisType } | null = null;
@@ -324,82 +327,35 @@ async function getIoRedisClient(redisUrl: string): Promise<IORedisType> {
 }
 
 function createIoRedisStore(redisUrl: string): PasteStore {
-  return {
+  return createRedisStore({
     async ping() {
-      const client = await getIoRedisClient(redisUrl);
-      const pong = await client.ping();
-      if (pong !== "PONG") {
-        throw new Error("Unexpected Redis ping response");
-      }
+      return (await getIoRedisClient(redisUrl)).ping();
     },
-
-    async create({ content, ttlSeconds, maxViews, startTimerOnOpen, nowMs }) {
-      const client = await getIoRedisClient(redisUrl);
-      const id = generateId();
-      const expiresAtMs =
-        ttlSeconds !== null && !startTimerOnOpen
-          ? nowMs + ttlSeconds * 1000
-          : null;
-      const key = pasteKey(id);
-
-      await client.hset(key, {
-        content,
-        created_at_ms: String(nowMs),
-        ttl_seconds: ttlSeconds !== null ? String(ttlSeconds) : "",
-        start_timer_on_open: startTimerOnOpen ? "1" : "0",
-        expires_at_ms: expiresAtMs !== null ? String(expiresAtMs) : "",
-        max_views: maxViews !== null ? String(maxViews) : "",
-        views: "0",
-      });
-
-      if (process.env.TEST_MODE !== "1" && expiresAtMs !== null) {
-        const ttlMs = Math.max(1000, expiresAtMs - Date.now());
-        await client.pexpire(key, ttlMs);
-      }
-
-      return { id, expiresAtMs };
+    async hset(key, fields) {
+      return (await getIoRedisClient(redisUrl)).hset(key, fields);
     },
-
-    async consumeView(id, nowMs) {
-      if (!VALID_ID_REGEX.test(id)) {
-        return null;
-      }
-      const client = await getIoRedisClient(redisUrl);
-      const result = await client.eval(
-        CONSUME_PASTE_LUA,
-        1,
-        pasteKey(id),
-        String(nowMs),
-        deleteOnExpiredFlag()
-      );
-      return parseLuaResult(result);
+    async pexpire(key, ttlMs) {
+      return (await getIoRedisClient(redisUrl)).pexpire(key, ttlMs);
     },
-
-    async checkStatus(id, nowMs) {
-      if (!VALID_ID_REGEX.test(id)) {
-        return {
-          available: false,
-          remainingViews: null,
-          expiresAtMs: null,
-          timerStarted: false,
-          ttlSeconds: null,
-        };
-      }
-      const client = await getIoRedisClient(redisUrl);
-      const result = await client.eval(
-        CHECK_STATUS_LUA,
-        1,
-        pasteKey(id),
-        String(nowMs),
-        deleteOnExpiredFlag()
-      );
-      return parseStatusLuaResult(result);
+    async evalScript(script, key, args) {
+      return (await getIoRedisClient(redisUrl)).eval(script, 1, key, ...args);
     },
-  };
+  });
 }
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function scheduleLocalUnlink(filePath: string, expiresAtMs: number | null) {
+  if (process.env.TEST_MODE === "1" || expiresAtMs === null) return;
+  const delayMs = expiresAtMs - Date.now();
+  if (delayMs > 0 && delayMs <= MAX_TIMEOUT_MS) {
+    const timer = setTimeout(() => {
+      fs.unlink(filePath).catch(() => undefined);
+    }, delayMs);
+    timer.unref();
+  }
 }
 
 async function withFileLock<T>(
@@ -417,7 +373,6 @@ async function withFileLock<T>(
       if (code !== "EEXIST" && code !== "EPERM" && code !== "EBUSY") {
         throw err;
       }
-      // Recover stale lock if an earlier worker crashed mid-operation.
       try {
         const stats = await fs.stat(lockPath);
         if (Date.now() - stats.mtimeMs > 10000) {
@@ -447,6 +402,20 @@ function createLocalFileStore(baseDir: string): PasteStore {
   async function ensureDirs() {
     await fs.mkdir(pastesDir, { recursive: true });
     await fs.mkdir(locksDir, { recursive: true });
+  }
+
+  async function readPasteFile(
+    filePath: string
+  ): Promise<StoredPasteRecord | null> {
+    try {
+      const raw = await fs.readFile(filePath, "utf8");
+      return JSON.parse(raw) as StoredPasteRecord;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return null;
+      }
+      throw err;
+    }
   }
 
   return {
@@ -479,40 +448,20 @@ function createLocalFileStore(baseDir: string): PasteStore {
         encoding: "utf8",
         flag: "wx",
       });
-
-      if (process.env.TEST_MODE !== "1" && expiresAtMs !== null) {
-        const delayMs = expiresAtMs - Date.now();
-        if (delayMs > 0 && delayMs <= MAX_TIMEOUT_MS) {
-          const timer = setTimeout(() => {
-            fs.unlink(filePath).catch(() => undefined);
-          }, delayMs);
-          timer.unref();
-        }
-      }
+      scheduleLocalUnlink(filePath, expiresAtMs);
 
       return { id, expiresAtMs };
     },
 
     async consumeView(id, nowMs) {
-      if (!VALID_ID_REGEX.test(id)) {
-        return null;
-      }
+      if (!VALID_ID_REGEX.test(id)) return null;
       await ensureDirs();
       const filePath = path.join(pastesDir, `${id}.json`);
       const lockPath = path.join(locksDir, `${id}.lock`);
 
       return withFileLock(lockPath, async () => {
-        let raw: string;
-        try {
-          raw = await fs.readFile(filePath, "utf8");
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-            return null;
-          }
-          throw err;
-        }
-
-        const record = JSON.parse(raw) as StoredPasteRecord;
+        const record = await readPasteFile(filePath);
+        if (!record) return null;
 
         if (record.expiresAtMs !== null && nowMs >= record.expiresAtMs) {
           if (process.env.TEST_MODE !== "1") {
@@ -556,18 +505,8 @@ function createLocalFileStore(baseDir: string): PasteStore {
           if (needsWrite) {
             await fs.writeFile(filePath, JSON.stringify(record), "utf8");
           }
-          if (
-            latchedNewExpiry &&
-            process.env.TEST_MODE !== "1" &&
-            record.expiresAtMs !== null
-          ) {
-            const delayMs = record.expiresAtMs - Date.now();
-            if (delayMs > 0 && delayMs <= MAX_TIMEOUT_MS) {
-              const timer = setTimeout(() => {
-                fs.unlink(filePath).catch(() => undefined);
-              }, delayMs);
-              timer.unref();
-            }
+          if (latchedNewExpiry) {
+            scheduleLocalUnlink(filePath, record.expiresAtMs);
           }
         }
 
@@ -581,74 +520,31 @@ function createLocalFileStore(baseDir: string): PasteStore {
     },
 
     async checkStatus(id, nowMs) {
-      if (!VALID_ID_REGEX.test(id)) {
-        return {
-          available: false,
-          remainingViews: null,
-          expiresAtMs: null,
-          timerStarted: false,
-          ttlSeconds: null,
-        };
-      }
+      if (!VALID_ID_REGEX.test(id)) return UNAVAILABLE_STATUS;
       await ensureDirs();
       const filePath = path.join(pastesDir, `${id}.json`);
       const lockPath = path.join(locksDir, `${id}.lock`);
 
       return withFileLock(lockPath, async () => {
-        let raw: string;
-        try {
-          raw = await fs.readFile(filePath, "utf8");
-        } catch (err) {
-          if ((err as NodeJS.ErrnoException).code === "ENOENT") {
-            return {
-              available: false,
-              remainingViews: null,
-              expiresAtMs: null,
-              timerStarted: false,
-              ttlSeconds: null,
-            };
-          }
-          throw err;
-        }
-
-        const record = JSON.parse(raw) as StoredPasteRecord;
+        const record = await readPasteFile(filePath);
+        if (!record) return UNAVAILABLE_STATUS;
 
         if (record.expiresAtMs !== null && nowMs >= record.expiresAtMs) {
           if (process.env.TEST_MODE !== "1") {
             await fs.unlink(filePath).catch(() => undefined);
           }
-          return {
-            available: false,
-            remainingViews: null,
-            expiresAtMs: null,
-            timerStarted: false,
-            ttlSeconds: null,
-          };
+          return UNAVAILABLE_STATUS;
         }
 
-        if (record.maxViews !== null) {
-          if (record.views >= record.maxViews) {
-            await fs.unlink(filePath).catch(() => undefined);
-            return {
-              available: false,
-              remainingViews: null,
-              expiresAtMs: null,
-              timerStarted: false,
-              ttlSeconds: null,
-            };
-          }
-          return {
-            available: true,
-            remainingViews: record.maxViews - record.views,
-            expiresAtMs: record.expiresAtMs,
-            timerStarted: record.expiresAtMs !== null,
-            ttlSeconds: record.ttlSeconds ?? null,
-          };
+        if (record.maxViews !== null && record.views >= record.maxViews) {
+          await fs.unlink(filePath).catch(() => undefined);
+          return UNAVAILABLE_STATUS;
         }
 
         return {
           available: true,
-          remainingViews: null,
+          remainingViews:
+            record.maxViews !== null ? record.maxViews - record.views : null,
           expiresAtMs: record.expiresAtMs,
           timerStarted: record.expiresAtMs !== null,
           ttlSeconds: record.ttlSeconds ?? null,
