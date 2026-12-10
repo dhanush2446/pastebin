@@ -3,7 +3,7 @@ import { InteractiveCursor } from "@/components/InteractiveCursor";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Pastebin-Lite — Ephemeral Text & Code Sharing",
+  title: "Pastebin — Ephemeral Text & Code Sharing",
   description:
     "Create shareable text pastes with atomic view-count limits and TTL expiration.",
 };
@@ -27,7 +27,7 @@ export default function RootLayout({
         <div className="app-shell">
           {children}
           <footer className="footer-note">
-            Pastebin-Lite · Atomic Persistence &amp; Safe Server Rendering
+            Pastebin · Atomic Persistence &amp; Safe Server Rendering
           </footer>
         </div>
       </body>

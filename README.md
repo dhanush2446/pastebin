@@ -1,4 +1,4 @@
-# Pastebin-Lite
+# Pastebin
 
 A lightweight Pastebin-like web application built with Next.js (App Router, TypeScript). Users can create text pastes with optional time-to-live (TTL) expiration and view-count limits, receive a shareable `/p/:id` link, and view pastes safely in the browser or via JSON API.
 
@@ -26,7 +26,7 @@ On Redis, paste retrieval, TTL validation, and view-count updates run atomically
 npm install
 ```
 
-2. *(Optional)* Copy `.env.example` to `.env.local` and provide Redis credentials if you want to test against Upstash or Redis locally. Otherwise, the local file-backed store in `.data/` is used automatically.
+2. *(Optional)* Create `.env.local` and provide Redis credentials (`UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN`, `KV_REST_API_URL` + `KV_REST_API_TOKEN`, or `REDIS_URL`) to run against Upstash or Redis locally. Otherwise, the local file-backed store in `.data/` is used automatically.
 
 3. Start the development server:
 
@@ -41,10 +41,9 @@ npm run build
 npm start
 ```
 
-4. Run linting and automated integration tests:
+4. Run linting and build checks:
 
 ```bash
 npm run lint
 npm run build
-npm test
 ```

@@ -24,7 +24,7 @@ export function Navbar({ showNewPasteAction = false }: NavbarProps) {
               <polyline points="8 6 2 12 8 18" />
             </svg>
           </span>
-          <span className="brand-name">Pastebin-Lite</span>
+          <span className="brand-name">Pastebin</span>
         </Link>
 
         {showNewPasteAction && (

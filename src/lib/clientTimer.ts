@@ -6,7 +6,7 @@ export interface PasteSyncEvent {
   deletedReason?: "ttl" | "views";
 }
 
-const SYNC_CHANNEL_NAME = "pastebin-lite-sync";
+const SYNC_CHANNEL_NAME = "pastebin-sync";
 
 /**
  * Formats remaining milliseconds as a pure integer second count (e.g. "59s", "120s").
