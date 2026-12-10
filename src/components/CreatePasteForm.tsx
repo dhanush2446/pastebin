@@ -21,7 +21,6 @@ import { CopyButton } from "./CopyButton";
 interface CreatedResult {
   id: string;
   url: string;
-  apiUrl: string;
   clientDeadlineMs: number | null;
   totalTtlMs: number | null;
   startTimerOnOpen: boolean;
@@ -374,8 +373,6 @@ export function CreatePasteForm() {
         return;
       }
 
-      const parsedUrl = new URL(data.url);
-      const apiUrl = `${parsedUrl.origin}/api/pastes/${data.id}`;
       const totalTtlMs =
         ttlParsed.value !== undefined ? ttlParsed.value * 1000 : null;
       const startOnOpenUsed =
@@ -435,7 +432,6 @@ export function CreatePasteForm() {
       setResult({
         id: data.id,
         url: data.url,
-        apiUrl,
         clientDeadlineMs,
         totalTtlMs,
         startTimerOnOpen: startOnOpenUsed,
@@ -817,17 +813,6 @@ export function CreatePasteForm() {
                 <a href={result.url} className="btn btn-primary btn-sm">
                   Open Paste
                 </a>
-              </div>
-
-              <div className="curl-snippet">
-                <code className="curl-code">curl -s {result.apiUrl}</code>
-                <CopyButton
-                  text={`curl -s ${result.apiUrl}`}
-                  label="Copy curl"
-                  copiedLabel="Copied"
-                  variant="ghost"
-                  size="sm"
-                />
               </div>
 
               {resultProgressPct !== null && (

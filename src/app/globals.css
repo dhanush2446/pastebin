@@ -1189,25 +1189,6 @@ textarea {
   white-space: nowrap;
 }
 
-.curl-snippet {
-  margin-top: 0.88rem;
-  padding-top: 0.88rem;
-  border-top: 1px solid rgba(241, 255, 231, 0.1);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem;
-}
-
-.curl-code {
-  font-family: var(--font-mono);
-  font-size: 0.77rem;
-  color: var(--c-ice);
-  overflow-x: auto;
-  white-space: nowrap;
-}
-
 /* Animated Liquid-Glass Timer Bar */
 .ttl-progress-track {
   position: relative;
